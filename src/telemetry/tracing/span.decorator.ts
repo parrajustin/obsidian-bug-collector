@@ -96,10 +96,15 @@ export function Span(
 
     let spanName = name ?? String(_propertyKey);
     if (name === undefined) {
-      const className = String(
-        (_target as {constructor: {name: string}} | undefined)?.constructor
-          .name ?? '',
-      );
+      // On a STATIC method the decorator target IS the constructor, so the
+      // class name is target.name; reading target.constructor.name there
+      // would yield the useless "Function". On an instance method the target
+      // is the prototype and the name lives on its constructor.
+      const className =
+        typeof _target === 'function'
+          ? ((_target as {name?: string}).name ?? '')
+          : ((_target as {constructor?: {name?: string}} | undefined)
+              ?.constructor?.name ?? '');
       if (className !== '') {
         spanName = className + '::' + spanName;
       }

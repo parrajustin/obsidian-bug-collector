@@ -108,6 +108,20 @@ describe('tracing pipeline', () => {
     expect(records.map(record => record.name)).toEqual(['Worker::doWork']);
   });
 
+  it('@Span names STATIC method spans ClassName::method', async () => {
+    class Worker {
+      @Span()
+      static doWork(): number {
+        return 7;
+      }
+    }
+    expect(Worker.doWork()).toBe(7);
+    await provider.forceFlush();
+    // Not "Function::doWork" — the decorator target of a static method is the
+    // constructor itself.
+    expect(records.map(record => record.name)).toEqual(['Worker::doWork']);
+  });
+
   it('@Span ends the span when a returned promise settles', async () => {
     class Worker {
       @Span('async-work')
