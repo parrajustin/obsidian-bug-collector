@@ -14,6 +14,7 @@ import {
   BaggageEntries,
   BugCollectorApi,
   BugLogger,
+  CollectorRegisterHost,
   CreateLoggerOptions,
   PluginTelemetryConfig,
 } from './api';
@@ -84,7 +85,12 @@ export interface BugCollectorOptions {
  * and, when configured, in the OTLP forwarder's queues.
  */
 export class BugCollector
-  implements BugCollectorApi, LogSink, SpanSink, MetricSink
+  implements
+    BugCollectorApi,
+    CollectorRegisterHost,
+    LogSink,
+    SpanSink,
+    MetricSink
 {
   readonly apiVersion = BUG_COLLECTOR_API_VERSION;
   /**
