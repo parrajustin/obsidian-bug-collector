@@ -144,13 +144,22 @@ TARBALL_VERSION=$(tar -xzOf "$TARBALL" manifest.json | node -p "JSON.parse(fs.re
   exit 1
 }
 
-# the bundle must stay free of Node builtins — Obsidian mobile has no Node
-# runtime, so a stray require("zlib")/require("fs") breaks the plugin there
-if grep -Eq 'require\("(zlib|fs|path|crypto|http|https|stream|util|os|child_process)"\)' dist/main.js; then
-  echo "error: dist/main.js requires a Node builtin (breaks Obsidian mobile)"
-  grep -Eo 'require\("[a-z_]+"\)' dist/main.js | sort -u
-  exit 1
-fi
+# the bundle must stay free of BUNDLE-LEVEL Node builtins — Obsidian mobile
+# has no Node runtime, so an externalized require("zlib")/require("fs") breaks
+# the plugin there. window.require(...) is Obsidian's desktop escape hatch and
+# is fine (it is only reachable behind a Platform.isDesktop guard).
+node - <<'EOF'
+const fs = require("fs");
+const bundle = fs.readFileSync("dist/main.js", "utf8");
+const pattern =
+  /(?<![\w.])require\("(zlib|fs|path|crypto|http|https|stream|util|os|child_process)"\)/g;
+const hits = [...new Set([...bundle.matchAll(pattern)].map((m) => m[1]))];
+if (hits.length > 0) {
+  console.error(`error: dist/main.js bundles Node builtins: ${hits.join(", ")}`);
+  console.error("Obsidian mobile has no Node runtime — use window.require behind Platform.isDesktop");
+  process.exit(1);
+}
+EOF
 
 # --- commit, tag, push -------------------------------------------------------
 git add manifest.json package.json versions.json
