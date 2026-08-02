@@ -9,6 +9,7 @@ import type {WebTracerProvider} from '@opentelemetry/sdk-trace-web';
 import {RealTimeClock} from 'standard-ts-lib/src/clock';
 import {BugCollector} from './collector';
 import {BugReportModal} from './commands/bug_report_modal';
+import {CaptureScreenshot} from './packaging/screenshot';
 import {CreateTracerProvider} from './telemetry/tracing/tracer';
 import {CollectorSpanExporter} from './telemetry/tracing/collector_span_exporter';
 import {CreateMeterProvider} from './telemetry/metrics/meter';
@@ -82,6 +83,13 @@ export default class BugCollectorPlugin extends Plugin {
     });
     SetTracerScope(PLUGIN_ID);
 
+    // Bug reports must see telemetry that is still queued in the pipelines,
+    // so give the collector a way to drain them on demand.
+    this.collector.flushPipelines = async () => {
+      await this.tracerProvider.forceFlush();
+      await this.meterProvider.forceFlush();
+    };
+
     // The global API instance exposed on window.bugCollector and this plugin instance.
     this.api = new BugCollectorApiImpl(this.collector);
     window.bugCollector = this.api;
@@ -118,7 +126,17 @@ export default class BugCollectorPlugin extends Plugin {
       id: 'create-bug-report',
       name: 'Create Bug Report',
       callback: () => {
-        new BugReportModal(this.app, this.collector, this.settings).open();
+        // Capture the screen BEFORE the modal covers it — that frame is the
+        // one showing the bug. Capture is best-effort (desktop only) and
+        // never blocks the modal from opening.
+        void CaptureScreenshot('before', Date.now()).then(before => {
+          new BugReportModal(
+            this.app,
+            this.collector,
+            this.settings,
+            before,
+          ).open();
+        });
       },
     });
 

@@ -84,8 +84,12 @@ describe('BugCollector', () => {
     logger.info('outside any cycle');
     const cycleId = logger.startGroup('cycle');
     logger.info('inside the cycle');
-    collector.emitSpan(makeSpanRecord({ts: clock.now()}));
-    collector.emitMetric(makeMetricRecord({ts: clock.now()}));
+    // Scope them to the group's plugin: reports are plugin-scoped, so a span
+    // from another plugin would (correctly) be filtered out.
+    collector.emitSpan(makeSpanRecord({ts: clock.now(), scope: 'sync-plugin'}));
+    collector.emitMetric(
+      makeMetricRecord({ts: clock.now(), scope: 'sync-plugin'}),
+    );
     logger.endGroup(cycleId);
     logger.info('after the cycle');
 
@@ -140,8 +144,12 @@ describe('BugCollector', () => {
     logger.start();
     const cycleId = logger.startGroup('cycle');
     logger.critical('upload exploded', {code: 500});
-    collector.emitSpan(makeSpanRecord({ts: clock.now(), name: 'upload'}));
-    collector.emitMetric(makeMetricRecord({ts: clock.now()}));
+    collector.emitSpan(
+      makeSpanRecord({ts: clock.now(), name: 'upload', scope: 'sync-plugin'}),
+    );
+    collector.emitMetric(
+      makeMetricRecord({ts: clock.now(), scope: 'sync-plugin'}),
+    );
 
     const report = await collector.buildBugReport('it broke', cycleId);
     expect(report.ok).toBe(true);
@@ -176,12 +184,16 @@ describe('BugCollector', () => {
     const report = await collector.buildBugReport('desc', null);
     const saved = await collector.saveBugReport(report.unwrapOr(null)!);
     expect(saved.ok).toBe(true);
-    const path = saved.unwrapOr('');
-    expect(path).toMatch(/^bug-collector\/reports\/bug-report-2026-01-15-/);
-    const stored = JSON.parse(vault.readText(path));
-    expect(stored.description).toBe('desc');
-    expect(stored.logs).toHaveLength(1);
-    expect(stored.spans).toEqual([]);
+    const bundle = saved.unwrapOr(null)!;
+    // Reports are packaged archives now: <time>-<content hash>.tar.gz.
+    expect(bundle.path).toBe(`${FOLDER}/reports/${bundle.fileName}`);
+    expect(bundle.fileName).toMatch(
+      /^bug-report-20260115T120000Z-[0-9a-f]{12}\.tar\.gz$/,
+    );
+    expect(vault.files.has(bundle.path)).toBe(true);
+    // gzip magic bytes — a real archive, not JSON text.
+    const written = vault.files.get(bundle.path)!;
+    expect([written[0], written[1]]).toEqual([0x1f, 0x8b]);
   });
 
   it('scalar data on the direct log API is wrapped, objects stored as-is', async () => {

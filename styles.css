@@ -32,3 +32,25 @@
 .bug-report-submit {
   width: 100%;
 }
+
+/* Preview of the screenshot that will be attached to the report. */
+.bug-report-screenshot {
+  margin-bottom: var(--size-4-3);
+}
+
+.bug-report-screenshot-label,
+.bug-report-screenshot-missing {
+  margin-bottom: var(--size-4-1);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.bug-report-screenshot-image {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background-color: var(--background-secondary);
+}

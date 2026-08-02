@@ -1,0 +1,9 @@
+{
+	"id": "fake-telemetry-plugin",
+	"name": "Fake Telemetry Plugin (E2E)",
+	"version": "9.9.9",
+	"minAppVersion": "1.4.0",
+	"description": "E2E fixture: emits logs, traces and metrics through the Bug Collector API.",
+	"author": "E2E",
+	"isDesktopOnly": false
+}

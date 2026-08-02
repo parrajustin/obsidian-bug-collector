@@ -1,0 +1,49 @@
+{
+  "members": [
+    "logs.json",
+    "metrics.json",
+    "report.json",
+    "screenshots/after.png",
+    "screenshots/before.png",
+    "spans.json"
+  ],
+  "plugin": "fake-telemetry-plugin",
+  "groupName": "upload cycle",
+  "groupPluginId": "fake-telemetry-plugin",
+  "description": "Uploads fail with a 500 every time",
+  "logMessages": [
+    "Group ended: upload cycle",
+    "Group started: upload cycle",
+    "upload cycle started",
+    "upload failed",
+    "uploading file"
+  ],
+  "logLevels": [
+    "debug",
+    "error",
+    "event",
+    "info"
+  ],
+  "spanNames": [
+    "upload-file"
+  ],
+  "metricNames": [
+    "fake.files_uploaded",
+    "fake.files_uploaded",
+    "fake.upload_duration",
+    "fake.upload_duration"
+  ],
+  "baggageKeys": [
+    "env",
+    "plugin.id",
+    "plugin.version",
+    "runId"
+  ],
+  "hasScreenshotBefore": true,
+  "counts": {
+    "logs": 5,
+    "spans": 1,
+    "metrics": 4,
+    "screenshots": 2
+  }
+}

@@ -63,6 +63,15 @@ export function normalizePath(path: string): string {
   return path;
 }
 
+/**
+ * Platform flags. Tests default to MOBILE (isDesktop false) so the
+ * screenshot path is skipped unless a test opts in by flipping this.
+ */
+export const Platform = {
+  isDesktop: false,
+  isMobile: true,
+};
+
 export class TextComponent {
   inputEl = document.createElement('input');
   setPlaceholder() {

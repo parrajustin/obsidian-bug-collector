@@ -6,7 +6,7 @@ const config = {
   testEnvironment: "jest-environment-jsdom",
   // Only run the repo's own tests — .claude/worktrees holds stale checkouts
   // whose test copies would otherwise run (and pollute coverage) too.
-  testPathIgnorePatterns: ["/node_modules/", "/\\.claude/"],
+  testPathIgnorePatterns: ["/node_modules/", "/\\.claude/", "/tests/e2e/"],
   // Keep the worktree checkouts out of the module map too, or their
   // tests/__mocks__/obsidian.ts registers as a duplicate manual mock and
   // wins module resolution over the real one.
@@ -15,7 +15,8 @@ const config = {
   // Excluded from the requirement: main.ts (Obsidian plugin lifecycle glue).
   collectCoverageFrom: [
     "src/**/*.ts",
-    "!src/main.ts"
+    "!src/main.ts",
+    "!src/packaging/screenshot.ts"
   ],
   // Codepath floor: every metric must stay above 65%.
   coverageThreshold: {

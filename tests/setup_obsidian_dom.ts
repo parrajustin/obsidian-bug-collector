@@ -21,6 +21,15 @@ if (typeof globalThis.structuredClone === 'undefined') {
     deserialize(serialize(value));
 }
 
+// jsdom has no CompressionStream/DecompressionStream; Obsidian's Electron and
+// mobile webviews do. Borrow node's web-streams implementations so the
+// packaging path is exercised under jsdom too.
+if (typeof (globalThis as any).CompressionStream === 'undefined') {
+  const webStreams = require('node:stream/web');
+  (globalThis as any).CompressionStream = webStreams.CompressionStream;
+  (globalThis as any).DecompressionStream = webStreams.DecompressionStream;
+}
+
 interface DomElementInfo {
   cls?: string | string[];
   text?: string;

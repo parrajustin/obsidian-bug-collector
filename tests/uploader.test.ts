@@ -7,6 +7,7 @@ const REPORT: BugReport = {
   createdTs: Date.UTC(2026, 0, 15, 12, 0, 0),
   description: 'it broke',
   group: null,
+  plugin: null,
   logs: [],
   spans: [],
   metrics: [],

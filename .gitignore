@@ -142,4 +142,17 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
 
-main.js
+/main.js
+# E2E artifacts
+dumps/
+test_vault/
+docker-artifacts/
+squashfs-root/
+*.AppImage
+actual-package.json
+/step*.png
+
+# Test fixtures and goldens are NOT artifacts — they must be committed.
+!tests/e2e/fake_plugin/main.js
+!docker/__golden__/
+!docker/__golden__/*.png

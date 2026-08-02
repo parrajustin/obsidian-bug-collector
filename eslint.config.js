@@ -10,6 +10,13 @@ module.exports = defineConfig([
       'dist/',
       'main.js',
       'coverage/',
+      // Committed bundler output, not a source.
+      'tests/e2e_runner.js',
+      'tests/e2e/fake_plugin/main.js',
+      'dumps/',
+      'test_vault/',
+      'docker-artifacts/',
+      'squashfs-root/',
       'esbuild.config.mjs',
       'jest.config.js',
     ],

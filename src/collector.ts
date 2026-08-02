@@ -4,7 +4,6 @@ import {Clock} from 'standard-ts-lib/src/clock';
 import {None, Optional, Some} from 'standard-ts-lib/src/optional';
 import {Err, Ok, Result, StatusResult} from 'standard-ts-lib/src/result';
 import {NotFoundError, StatusError} from 'standard-ts-lib/src/status_error';
-import {WrapToResult} from 'standard-ts-lib/src/wrap_to_result';
 import {
   FileSystemType,
   FileUtil,
@@ -19,6 +18,7 @@ import {
   PluginTelemetryConfig,
 } from './api';
 import {
+  BAGGAGE_PLUGIN_ID,
   PluginTelemetry,
   RegistrationState,
   fullBaggage,
@@ -42,7 +42,10 @@ import {MetricSink} from './telemetry/metrics/collector_metric_exporter';
 import {OtlpForwarder, OtlpTarget} from './telemetry/otlp/forwarder';
 import {Logger} from './telemetry/winston/logger';
 import {TransportStream} from './telemetry/winston/transport';
-import {ReadTelemetry, TelemetryStore, dayKeyForTs} from './telemetry_store';
+import {WrapPromise} from 'standard-ts-lib/src/wrap_promise';
+import {ReadTelemetry, TelemetryStore} from './telemetry_store';
+import {PackageBugReport} from './packaging/bug_report_package';
+import {Screenshot} from './packaging/screenshot';
 
 /** How far back "no group selected" bug reports reach. */
 const NO_GROUP_REPORT_WINDOW_MS = 60 * 60 * 1000;
@@ -60,11 +63,23 @@ export interface BugReport {
   description: string;
   /** The group the report was filed against; null = recent logs overall. */
   group: LogGroup | null;
+  /** The plugin the report is scoped to; null = every plugin. */
+  plugin: string | null;
   logs: LogRecord[];
   spans: SpanRecord[];
   metrics: MetricRecord[];
   malformedLines: number;
   unreadableFiles: string[];
+}
+
+/** Where a packaged report landed, and what it is. */
+export interface SavedBugReport {
+  /** Vault path of the written archive. */
+  path: string;
+  fileName: string;
+  /** Content hash embedded in the file name. */
+  hash: string;
+  sizeBytes: number;
 }
 
 export interface BugCollectorOptions {
@@ -99,6 +114,16 @@ export class BugCollector
    * `flush()` directly and surface errors themselves.
    */
   onFlushError: ((error: StatusError) => void) | null = null;
+  /**
+   * Force-flushes the OTel pipelines (tracer + meter providers) into this
+   * collector. Set by the plugin, which owns those providers.
+   *
+   * Without it a bug report would miss telemetry that is still sitting in a
+   * BatchSpanProcessor's queue (5s) or waiting for the metric reader's next
+   * collection (60s) — i.e. exactly the spans and metrics from the moments
+   * the user is reporting about.
+   */
+  flushPipelines: (() => Promise<void>) | null = null;
 
   private readonly registry: GroupRegistry;
   private readonly store: TelemetryStore;
@@ -351,6 +376,7 @@ export class BugCollector
     startTs: number,
     endTs: number,
   ): Promise<Result<ReadTelemetry, StatusError>> {
+    await this.drainPipelines();
     const flushed = await this.store.flush();
     if (flushed.err) return flushed;
     return Ok(await this.store.readRecordsBetween(startTs, endTs));
@@ -359,6 +385,7 @@ export class BugCollector
   // ------------------------------------------------------ flush/prune/report
 
   async flush(): Promise<StatusResult<StatusError>> {
+    await this.drainPipelines();
     const stored = await this.store.flush();
     const forwarded = await this.forwarder.flush();
     if (stored.err) return stored;
@@ -376,27 +403,40 @@ export class BugCollector
   async buildBugReport(
     description: string,
     groupId: string | null,
+    /**
+     * Scope every signal to one plugin. With a group this narrows the
+     * group's spans/metrics further; without one it produces the
+     * "everything from this plugin, recently" report.
+     */
+    pluginId?: string,
   ): Promise<Result<BugReport, StatusError>> {
     const createdTs = this.clock.now();
     const id = `${createdTs.toString(36)}-${(this.reportCounter++).toString(36)}`;
     if (groupId === null) {
+      await this.drainPipelines();
       const flushed = await this.store.flush();
       if (flushed.err) return flushed;
       const read = await this.store.readRecordsBetween(
         createdTs - NO_GROUP_REPORT_WINDOW_MS,
         createdTs,
       );
+      const signals = splitBySignal(read.records);
       return Ok({
         id,
         createdTs,
         description,
         group: null,
-        ...splitBySignal(read.records),
+        plugin: pluginId ?? null,
+        // With a plugin chosen this is the "everything from X, recently"
+        // report; without one it stays the all-plugins catch-all.
+        ...(pluginId === undefined
+          ? signals
+          : scopeToPlugin(signals, pluginId)),
         malformedLines: read.malformedLines,
         unreadableFiles: read.unreadableFiles,
       });
     }
-    const collected = await this.collectGroupTelemetry(groupId);
+    const collected = await this.collectGroupTelemetry(groupId, pluginId);
     if (collected.err) return collected;
     const {
       group,
@@ -410,6 +450,7 @@ export class BugCollector
       createdTs,
       description,
       group,
+      plugin: pluginId ?? group.pluginId,
       logs,
       spans,
       metrics: metricRecords,
@@ -417,29 +458,56 @@ export class BugCollector
     });
   }
 
+  /** Every plugin that has registered telemetry this session. */
+  getRegisteredPlugins(): Array<{pluginId: string; pluginVersion: string}> {
+    return [...this.registrations.entries()]
+      .map(([pluginId, state]) => ({
+        pluginId,
+        pluginVersion: state.pluginVersion,
+      }))
+      .sort((a, b) => a.pluginId.localeCompare(b.pluginId));
+  }
+
   /** Write a bug report into the reports folder; returns the file path. */
-  async saveBugReport(report: BugReport): Promise<Result<string, StatusError>> {
-    const path =
-      `${this.options.logFolderPath}/reports/` +
-      `bug-report-${dayKeyForTs(report.createdTs)}-${report.id}.json`;
-    // Records were re-read from NDJSON so the report is JSON-clean, but keep
-    // the no-throw rule airtight anyway.
-    const json = WrapToResult(
-      () => JSON.stringify(report, null, 2),
-      /*textForUnknown=*/ 'Failed to serialize bug report',
-    );
-    if (json.err) return json;
+  async saveBugReport(
+    report: BugReport,
+    screenshots: Screenshot[] = [],
+  ): Promise<Result<SavedBugReport, StatusError>> {
+    const packaged = await PackageBugReport(report, screenshots);
+    if (packaged.err) return packaged;
+    const bundle = packaged.safeUnwrap();
+    const path = `${this.options.logFolderPath}/reports/${bundle.fileName}`;
     const written = await FileUtil.writeToFile(
       this.app,
       path,
-      new TextEncoder().encode(json.safeUnwrap()),
+      bundle.archive,
       FileSystemType.OBSIDIAN,
     );
     if (written.err) return written;
-    return Ok(path);
+    return Ok({
+      path,
+      fileName: bundle.fileName,
+      hash: bundle.hash,
+      sizeBytes: bundle.archive.length,
+    });
   }
 
   // -------------------------------------------------------------- private
+
+  /**
+   * Push whatever the OTel pipelines are holding into this collector. Failure
+   * is non-fatal: a report with slightly stale spans beats no report at all.
+   */
+  private async drainPipelines(): Promise<void> {
+    if (this.flushPipelines === null) return;
+    const flushed = await WrapPromise(
+      this.flushPipelines(),
+      /*textForUnknown=*/ 'Failed to flush telemetry pipelines',
+    );
+    if (flushed.err && this.onFlushError !== null) {
+      this.onFlushError(flushed.val);
+    }
+  }
 
   private beginSession(pluginId: string, name: string): void {
     const {started, endedGroups} = this.registry.startSession(pluginId, name);
@@ -454,7 +522,10 @@ export class BugCollector
    * span and metric collected during the group's time window — spans and
    * metrics have no group affiliation, so the window IS the association.
    */
-  private async collectGroupTelemetry(groupId: string): Promise<
+  private async collectGroupTelemetry(
+    groupId: string,
+    pluginId?: string,
+  ): Promise<
     Result<
       {
         group: LogGroup;
@@ -472,20 +543,54 @@ export class BugCollector
       return Err(NotFoundError(`Unknown group "${groupId}"`));
     }
     const group = groupOpt.safeValue();
+    await this.drainPipelines();
     const flushed = await this.store.flush();
     if (flushed.err) return flushed;
+    const groupEndTs = group.endTs ?? this.clock.now();
+    // Read up to NOW, not just to the group's end: a metric record is stamped
+    // with its COLLECTION time, and collections are periodic (or forced when
+    // the report is built), so the cumulative counters describing work done
+    // inside the group are almost always collected after it ended. Logs and
+    // spans are narrowed back to the group below; metrics are not, because
+    // their timestamp says when they were read, not when they happened.
     const read = await this.store.readRecordsBetween(
       group.startTs,
-      group.endTs ?? this.clock.now(),
+      this.clock.now(),
     );
-    const {logs, spans, metrics: metricRecords} = splitBySignal(read.records);
+    const windowed = {
+      logs: [] as LogRecord[],
+      spans: [] as SpanRecord[],
+      metrics: [] as MetricRecord[],
+    };
+    for (const record of read.records) {
+      switch (record.signal) {
+        case 'log':
+          if (record.log.ts <= groupEndTs) windowed.logs.push(record.log);
+          break;
+        case 'span':
+          // A span's ts is its END time, so this really is "ended during
+          // the group" even though it was exported in a later batch.
+          if (record.span.ts <= groupEndTs) windowed.spans.push(record.span);
+          break;
+        case 'metric':
+          windowed.metrics.push(record.metric);
+          break;
+      }
+    }
+    const signals = windowed;
+    // Spans and metrics have no group affiliation — the group's time window
+    // is what associates them. That window is shared with every other
+    // plugin, so scope them to the owning plugin (or an explicitly requested
+    // one), otherwise a report about plugin A ships plugin B's telemetry.
+    const scoped = scopeToPlugin(signals, pluginId ?? group.pluginId);
     return Ok({
       group,
-      logs: logs.filter(
+      // Logs additionally narrow to the group (and its sub-groups).
+      logs: scoped.logs.filter(
         log => log.groupPath.includes(groupId) || log.group?.id === groupId,
       ),
-      spans,
-      metrics: metricRecords,
+      spans: scoped.spans,
+      metrics: scoped.metrics,
       malformedLines: read.malformedLines,
       unreadableFiles: read.unreadableFiles,
     });
@@ -529,6 +634,43 @@ export class BugCollector
       },
     });
   }
+}
+
+/**
+ * Narrow already-split signals to one plugin.
+ *
+ * Each signal identifies its plugin differently: logs carry `pluginId`;
+ * spans and metrics carry the InstrumentationScope name, which IS the plugin
+ * id for anything created through a registered handle's tracer/meter. Metric
+ * data points additionally carry the `plugin.id` baggage attribute, so a
+ * collection produced under a shared scope can still be attributed
+ * point-by-point.
+ */
+export function scopeToPlugin(
+  signals: {
+    logs: LogRecord[];
+    spans: SpanRecord[];
+    metrics: MetricRecord[];
+  },
+  pluginId: string,
+): {logs: LogRecord[]; spans: SpanRecord[]; metrics: MetricRecord[]} {
+  const metrics: MetricRecord[] = [];
+  for (const metric of signals.metrics) {
+    if (metric.scope === pluginId) {
+      metrics.push(metric);
+      continue;
+    }
+    // Different scope: keep only the data points baggage-stamped for us.
+    const dataPoints = metric.dataPoints.filter(
+      point => point.attributes[BAGGAGE_PLUGIN_ID] === pluginId,
+    );
+    if (dataPoints.length > 0) metrics.push({...metric, dataPoints});
+  }
+  return {
+    logs: signals.logs.filter(log => log.pluginId === pluginId),
+    spans: signals.spans.filter(span => span.scope === pluginId),
+    metrics,
+  };
 }
 
 function splitBySignal(records: TelemetryEnvelope[]): {
