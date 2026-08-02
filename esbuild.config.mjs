@@ -12,13 +12,19 @@ const prod = (process.argv[2] === "production");
 // dist/bug-collector-<version>.tar.gz — the single release asset the BRAT
 // fork downloads and extracts (it requires main.js + manifest.json at the
 // archive root and installs every file it contains).
+// Every file a real install needs in <vault>/.obsidian/plugins/bug-collector/.
+// main.js + manifest.json are required at the tarball root by the BRAT fork;
+// styles.css is loaded automatically by Obsidian when present.
+const DIST_FILES = ["main.js", "manifest.json", "styles.css"];
+
 function emitDist() {
 	const distDir = path.join(process.cwd(), "dist");
 	fs.mkdirSync(distDir, { recursive: true });
-	fs.copyFileSync("main.js", path.join(distDir, "main.js"));
-	fs.copyFileSync("manifest.json", path.join(distDir, "manifest.json"));
+	for (const file of DIST_FILES) {
+		fs.copyFileSync(file, path.join(distDir, file));
+	}
 	const tarball = emitTarball(distDir);
-	console.log(`dist/: main.js, manifest.json, ${tarball}`);
+	console.log(`dist/: ${DIST_FILES.join(", ")}, ${tarball}`);
 }
 
 function emitTarball(distDir) {
@@ -28,7 +34,7 @@ function emitTarball(distDir) {
 	for (const old of fs.readdirSync(distDir).filter((f) => f.endsWith(".tar.gz"))) {
 		fs.rmSync(path.join(distDir, old));
 	}
-	const files = ["main.js", "manifest.json"];
+	const files = DIST_FILES;
 	cp.execFileSync("tar", [
 		"-czf", path.join(distDir, tarball),
 		"--owner=0", "--group=0", "--numeric-owner", "--sort=name",

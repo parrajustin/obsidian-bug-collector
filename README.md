@@ -145,7 +145,31 @@ Depends on the sibling repos `../standard-ts-lib` / `../standard-obsidian-lib`
 
 - `pnpm install` — install (pnpm required for the `file:` deps).
 - `npm test` — type check (`tsc --noEmit`) → lint (gts flat config) → jest
-  (113 tests, coverage floor 65% on every metric).
-- `npm run build` — esbuild bundle → `main.js`, assembles `dist/` and the
-  BRAT release tarball `dist/bug-collector-<version>.tar.gz`.
+  (coverage floor 65% on every metric).
+- `npm run build` — esbuild bundle → `main.js`, assembles `dist/`
+  (`main.js`, `manifest.json`, `styles.css`) and the BRAT release tarball
+  `dist/bug-collector-<version>.tar.gz`.
 - `npm run format` then `npm run lint:fix` to auto-fix style.
+
+## Releasing (BRAT)
+
+`./release.sh [patch|minor|major|<version>]` (default `patch`) cuts a
+release installable by the BRAT fork — see
+[PACKAGE.md](../../PACKAGE.md) for what BRAT reads:
+
+1. preflight: `gh`/`pnpm` present and authenticated, clean working tree, on
+   `main` (`ALLOW_BRANCH=1` to override), tag not already taken;
+2. `pnpm install --frozen-lockfile` + `pnpm run test` (`SKIP_TESTS=1` skips);
+3. bumps `manifest.json`, `package.json` and `versions.json` — reverted
+   automatically if anything downstream fails;
+4. `pnpm run build`, then verifies the tarball actually contains `main.js`,
+   `manifest.json` and `styles.css` at its root, that its manifest carries
+   the new version, and that the bundle pulls in no Node builtins (which
+   would break Obsidian mobile);
+5. commits, tags with the **bare** version (BRAT matches the release tag
+   against `manifest.version` verbatim — no `v` prefix), pushes;
+6. `gh release create` with the tarball as the primary asset plus loose
+   `main.js`/`manifest.json`/`styles.css` for stock-BRAT clients.
+
+Install it on a client with the BRAT fork → *Add Beta plugin* →
+`parrajustin/obsidian-bug-collector`.

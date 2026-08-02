@@ -1,0 +1,34 @@
+/*
+ * Bug Collector styles. Shipped next to main.js (dist/ + release tarball) —
+ * Obsidian loads a plugin's styles.css automatically.
+ *
+ * Only the bug-report modal needs styling; the settings tab is built from
+ * Obsidian's own Setting components and inherits the app theme.
+ */
+
+.bug-report-description {
+  width: 100%;
+  min-height: 8em;
+  margin-bottom: var(--size-4-3);
+  resize: vertical;
+  font-family: inherit;
+}
+
+.bug-report-group {
+  width: 100%;
+  margin-bottom: var(--size-4-3);
+}
+
+/* Hidden until a failure occurs (the modal toggles display inline). */
+.bug-report-error {
+  margin-bottom: var(--size-4-3);
+  padding: var(--size-4-2);
+  border-radius: var(--radius-s);
+  background-color: var(--background-modifier-error);
+  color: var(--text-error);
+  font-size: var(--font-ui-small);
+}
+
+.bug-report-submit {
+  width: 100%;
+}
