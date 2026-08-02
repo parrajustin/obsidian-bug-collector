@@ -27,6 +27,21 @@ command -v gh >/dev/null 2>&1 || { echo "error: GitHub CLI (gh) is required"; ex
 command -v pnpm >/dev/null 2>&1 || { echo "error: pnpm is required"; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "error: gh is not authenticated (gh auth login)"; exit 1; }
 
+# Pass the repo to gh explicitly rather than letting it infer one: on forks (and
+# any checkout with more than one remote) gh bails with "No default remote
+# repository has been set" — which would only surface at the very last step,
+# after tagging and pushing.
+REPO_SLUG=$(git remote get-url origin |
+  sed -E 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)##; s#\.git$##')
+case "$REPO_SLUG" in
+  */*) ;;
+  *) echo "error: could not derive owner/repo from origin ($REPO_SLUG)"; exit 1 ;;
+esac
+gh repo view "$REPO_SLUG" >/dev/null 2>&1 || {
+  echo "error: gh cannot reach $REPO_SLUG (wrong account, or no access?)"
+  exit 1
+}
+
 if ! git diff --quiet || ! git diff --cached --quiet; then
   echo "error: working tree is not clean, commit or stash first"
   exit 1
@@ -39,7 +54,33 @@ if [ "$BRANCH" != "main" ] && [ "${ALLOW_BRANCH:-}" != "1" ]; then
   exit 1
 fi
 
+# Sync with the remote BEFORE deciding anything, so the checks below see
+# commits that already exist upstream instead of failing at push time, after
+# the whole build has run.
+#
+# Deliberately NOT --tags: if a previous run left a local tag pointing at a
+# different commit than the remote's tag of the same name, fetching tags fails
+# with "would clobber existing tag" and (under set -e) kills the release before
+# it prints anything useful. Remote tags are queried with ls-remote below,
+# which never touches the local tag namespace.
+echo "Fetching origin..."
+if ! git fetch --prune origin; then
+  echo "error: could not fetch origin — check network/SSH auth and retry"
+  exit 1
+fi
+
+UPSTREAM="origin/$BRANCH"
+if git rev-parse -q --verify "refs/remotes/$UPSTREAM" >/dev/null; then
+  BEHIND=$(git rev-list --count "HEAD..$UPSTREAM")
+  if [ "$BEHIND" -ne 0 ]; then
+    echo "error: local $BRANCH is $BEHIND commit(s) behind $UPSTREAM"
+    echo "run 'git pull --rebase' first"
+    exit 1
+  fi
+fi
+
 CURRENT=$(node -p "require('./manifest.json').version")
+PLUGIN_ID=$(node -p "require('./manifest.json').id")
 
 case "$BUMP" in
   patch|minor|major)
@@ -59,7 +100,14 @@ case "$BUMP" in
 esac
 
 if git rev-parse -q --verify "refs/tags/$NEW_VERSION" >/dev/null; then
-  echo "error: tag $NEW_VERSION already exists"
+  echo "error: tag $NEW_VERSION already exists locally"
+  echo "if it is a leftover from an aborted run: git tag -d $NEW_VERSION"
+  exit 1
+fi
+if git ls-remote --exit-code --tags origin "refs/tags/$NEW_VERSION" >/dev/null 2>&1; then
+  echo "error: tag $NEW_VERSION already exists on origin — that version is done."
+  echo "Pick a higher version, or add assets to the existing release:"
+  echo "  gh release upload $NEW_VERSION dist/${PLUGIN_ID}-$NEW_VERSION.tar.gz --repo $REPO_SLUG"
   exit 1
 fi
 
@@ -166,7 +214,8 @@ git add manifest.json package.json versions.json
 git commit -m "chore: release $NEW_VERSION"
 BUMPED=0
 git tag "$NEW_VERSION"
-git push origin HEAD "$NEW_VERSION"
+# --atomic: never leave the branch pushed but the tag rejected (or vice versa)
+git push --atomic origin HEAD "$NEW_VERSION"
 
 # --- github release ----------------------------------------------------------
 # the tarball is what the BRAT fork installs; loose main.js/manifest.json/
@@ -177,6 +226,7 @@ gh release create "$NEW_VERSION" \
   dist/main.js \
   dist/manifest.json \
   dist/styles.css \
+  --repo "$REPO_SLUG" \
   --title "Release $NEW_VERSION" \
   --notes "Release $NEW_VERSION"
 
