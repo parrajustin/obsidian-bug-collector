@@ -1,0 +1,10 @@
+{
+	"id": "bug-collector",
+	"name": "Bug Collector",
+	"version": "0.1.0",
+	"minAppVersion": "1.4.0",
+	"description": "Collects logs, traces and debug info from other plugins and creates bug reports.",
+	"author": "Justin Parra",
+	"authorUrl": "",
+	"isDesktopOnly": false
+}
