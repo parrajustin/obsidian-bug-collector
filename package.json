@@ -1,6 +1,6 @@
 {
   "name": "obsidian-bug-collector",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Log/trace collector and bug reporter plugin for Obsidian",
   "main": "main.js",
   "scripts": {
