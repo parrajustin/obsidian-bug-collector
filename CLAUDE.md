@@ -46,6 +46,22 @@ module layout. This file only adds contributor notes.
 - `window.bugCollector` / `BugCollectorApi` is consumed by other plugins —
   breaking changes require bumping `BUG_COLLECTOR_API_VERSION`.
 
+## Testing helpers other plugins consume
+
+`src/testing/log_expectations.ts` is a TEST-ONLY module (never imported by
+`src/main.ts`, so it is not in the shipped bundle): gMock-style expectations
+over stored log records, for plugins that want to assert their telemetry
+actually fires. `ExpectLog({message, data}).times(AtLeast(1))` +
+`VerifyLogExpectations(LogsFrom(envelopes, pluginId), [...])` returning a
+`StatusResult` whose failure message names each unmet expectation with its
+actual count AND prints the logs that were present. Deep-import it
+(`obsidian-bug-collector/src/testing/log_expectations`) — it is deliberately
+NOT re-exported from `src/index.ts`, so consumers cannot pull test code into a
+production bundle by importing the package root. `data`/`baggage` match as
+SUBSETS (nested objects too) so expectations survive new fields being logged.
+Live consumer: `../obsidian-hanzi-practice` STEP 14 of its E2E, which drives
+real clicks in real Obsidian and asserts the resulting records.
+
 ## Testing
 
 - `npm test` = `tsc --noEmit` → `eslint .` → `jest` (coverage ≥65% every
