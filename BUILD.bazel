@@ -1,0 +1,210 @@
+# obsidian-bug-collector — log/trace collector and bug reporter plugin.
+#
+# npm-script parity:
+#   build            -> :build           (esbuild bundle + dist/ assembly + tarball)
+#   test:unit        -> :test            (jest, @swc/jest transform, jsdom)
+#   test:ts          -> :type_check      (tsc --noEmit)
+#   lint             -> :lint            (eslint, gts flat config)
+#   build:e2e        -> :e2e_runner      (esbuild bundle of tests/e2e_runner.ts)
+#   test:e2e:docker  -> bazel run :e2e_docker          (manual; needs docker)
+#   test:e2e:docker:goldens -> bazel run :e2e_docker_goldens
+#   dev              -> bazel run :dev   (watch mode, runs from the source tree)
+#
+# The plugin is also consumed by obsidian-hanzi-practice as a `file:` dep, so
+# it exposes the `pkg` npm_package (raw TypeScript deep imports, e.g.
+# `obsidian-bug-collector/src/testing/log_expectations`).
+
+load("@aspect_rules_esbuild//esbuild:defs.bzl", "esbuild")
+load("@aspect_rules_jest//jest:defs.bzl", "jest_test")
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_library", "js_run_binary")
+load("@aspect_rules_js//npm:defs.bzl", "npm_package")
+load("@npm_obsidian_bug_collector//:defs.bzl", "npm_link_all_packages")
+load("@npm_obsidian_bug_collector//obsidian/obsidian-bug-collector:eslint/package_json.bzl", eslint_bin = "bin")
+load("@npm_obsidian_bug_collector//obsidian/obsidian-bug-collector:typescript/package_json.bzl", typescript_bin = "bin")
+
+exports_files([
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+])
+
+# Links every npm dependency from the pnpm lockfile as :node_modules/<pkg>.
+npm_link_all_packages(name = "node_modules")
+
+# Raw sources, for consumers that resolve by workspace path.
+js_library(
+    name = "srcs",
+    srcs = ["package.json"] + glob(["src/**/*.ts"]),
+    visibility = ["//visibility:public"],
+)
+
+# Named `pkg` because that is the target name npm_translate_lock generates
+# references to for `file:` directory dependencies (obsidian-hanzi-practice).
+npm_package(
+    name = "pkg",
+    srcs = ["package.json"] + glob(["src/**/*.ts"]),
+    package = "obsidian-bug-collector",
+    visibility = ["//visibility:public"],
+)
+
+# The package's own esbuild driver script (esbuild.config.mjs).
+js_binary(
+    name = "esbuild_config",
+    data = [
+        ":node_modules/builtin-modules",
+        ":node_modules/esbuild",
+    ],
+    entry_point = "esbuild.config.mjs",
+)
+
+# `npm run build` — bundles src/main.ts -> main.js, then assembles dist/
+# (main.js, manifest.json, styles.css, <id>-<version>.tar.gz).
+js_run_binary(
+    name = "build",
+    srcs = glob(["src/**/*.ts"]) + [
+        "manifest.json",
+        "package.json",
+        "styles.css",
+        "tsconfig.json",
+        ":node_modules/@opentelemetry/api",
+        ":node_modules/@opentelemetry/core",
+        ":node_modules/@opentelemetry/resources",
+        ":node_modules/@opentelemetry/sdk-metrics",
+        ":node_modules/@opentelemetry/sdk-trace-base",
+        ":node_modules/@opentelemetry/sdk-trace-web",
+        ":node_modules/@opentelemetry/semantic-conventions",
+        ":node_modules/logform",
+        ":node_modules/standard-obsidian-lib",
+        ":node_modules/standard-ts-lib",
+        ":node_modules/triple-beam",
+        ":node_modules/tslib",
+        ":node_modules/zod",
+    ],
+    args = ["production"],
+    chdir = package_name(),
+    out_dirs = ["dist"],
+    tool = ":esbuild_config",
+    visibility = ["//visibility:public"],
+)
+
+# `npm run test:unit` — jest with the @swc/jest transform under jsdom.
+jest_test(
+    name = "test",
+    size = "large",
+    config = "jest.config.js",
+    data = glob(
+        [
+            "src/**/*.ts",
+            "tests/**",
+        ],
+        exclude = ["tests/e2e_runner.js"],
+    ) + [
+        "package.json",
+        "tsconfig.json",
+        ":node_modules",
+    ],
+    node_modules = ":node_modules",
+)
+
+# `npm run test:ts` — tsc --noEmit over src/ + tests/.
+typescript_bin.tsc_test(
+    name = "type_check",
+    args = [
+        "--noEmit",
+        "-p",
+        "tsconfig.json",
+    ],
+    chdir = package_name(),
+    data = glob([
+        "src/**/*.ts",
+        "tests/**/*.ts",
+    ]) + [
+        "package.json",
+        "tsconfig.json",
+        ":node_modules",
+    ],
+)
+
+# `npm run lint` — eslint with the gts flat config (type-aware, keyed off
+# ./tsconfig.json).
+eslint_bin.eslint_test(
+    name = "lint",
+    args = ["."],
+    chdir = package_name(),
+    data = glob([
+        "src/**/*.ts",
+        "tests/**/*.ts",
+    ]) + [
+        ".prettierrc.js",
+        "eslint.config.js",
+        "package.json",
+        "tsconfig.json",
+        ":node_modules",
+    ],
+)
+
+# `npm run build:e2e` — bundle the E2E runner for node. Uses the Bazel esbuild
+# toolchain (the npm esbuild package's CLI shim is replaced by the native
+# binary at install time, so it cannot be driven through node here). Output is
+# named *_bundle.js so it never collides with the committed tests/e2e_runner.js.
+esbuild(
+    name = "e2e_runner",
+    srcs = glob([
+        "src/**/*.ts",
+        "tests/**/*.ts",
+    ]) + [
+        "package.json",
+        "tsconfig.json",
+        ":node_modules",
+    ],
+    entry_point = "tests/e2e_runner.ts",
+    external = [
+        # Optional requires inside ws/debug — absent at runtime, same as the
+        # npm build (they only resolve on the host through pnpm's hidden
+        # hoist when installed).
+        "bufferutil",
+        "supports-color",
+        "utf-8-validate",
+    ],
+    output = "tests/e2e_runner_bundle.js",
+    platform = "node",
+    target = "node18",
+)
+
+# Host-coupled scripts: run from the real source tree via `bazel run`.
+sh_binary(
+    name = "e2e_docker",
+    srcs = ["//:run_in_package.sh"],
+    args = [
+        package_name(),
+        "bash",
+        "docker/build-and-run.sh",
+    ],
+    tags = ["manual"],
+)
+
+sh_binary(
+    name = "e2e_docker_goldens",
+    srcs = ["//:run_in_package.sh"],
+    args = [
+        package_name(),
+        "env",
+        "E2E_REGEN_GOLDENS=1",
+        "bash",
+        "docker/build-and-run.sh",
+    ],
+    tags = ["manual"],
+)
+
+# `npm run dev` — esbuild watch mode writing main.js into the source tree
+# (requires a local `pnpm install`).
+sh_binary(
+    name = "dev",
+    srcs = ["//:run_in_package.sh"],
+    args = [
+        package_name(),
+        "node",
+        "esbuild.config.mjs",
+    ],
+    tags = ["manual"],
+)

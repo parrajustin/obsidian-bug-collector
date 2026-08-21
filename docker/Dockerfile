@@ -6,8 +6,9 @@
 # install, AppImage extraction, and the plugin/runner build. `docker run` then
 # just executes the pre-built E2E.
 #
-# Build CONTEXT must contain the sibling repos (the plugin uses
-# `file:../standard-*` deps); docker/build-and-run.sh stages that context.
+# Build CONTEXT must mirror the monorepo layout (the plugin uses
+# `file:../../common/standard-*` deps); docker/build-and-run.sh stages that
+# context.
 FROM node:24-bookworm-slim
 
 # --- System deps: Xvfb (virtual display) + the Electron/Chromium runtime ---
@@ -31,18 +32,20 @@ RUN npm install -g pnpm@11
 
 WORKDIR /workspace
 
-# Sibling file: deps first (change rarely -> better layer caching).
-COPY standard-ts-lib/ ./standard-ts-lib/
-COPY standard-obsidian-lib/ ./standard-obsidian-lib/
+# Sibling file: deps first (change rarely -> better layer caching). The layout
+# under /workspace mirrors the monorepo:
+# /workspace/{obsidian/obsidian-bug-collector,common/standard-*}.
+COPY common/standard-ts-lib/ ./common/standard-ts-lib/
+COPY common/standard-obsidian-lib/ ./common/standard-obsidian-lib/
 
-WORKDIR /workspace/obsidian-bug-collector
+WORKDIR /workspace/obsidian/obsidian-bug-collector
 
 # Install deps from the manifests first (cached until deps change).
-COPY obsidian-bug-collector/package.json obsidian-bug-collector/pnpm-lock.yaml obsidian-bug-collector/pnpm-workspace.yaml ./
+COPY obsidian/obsidian-bug-collector/package.json obsidian/obsidian-bug-collector/pnpm-lock.yaml obsidian/obsidian-bug-collector/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile || pnpm install
 
 # The rest of the plugin repo (includes the fetched Obsidian AppImage).
-COPY obsidian-bug-collector/ ./
+COPY obsidian/obsidian-bug-collector/ ./
 
 # Extract the AppImage at BUILD time. `--appimage-extract` self-extracts
 # without FUSE, so no SYS_ADMIN/--device is needed at run time. Drop the
@@ -56,7 +59,7 @@ RUN chmod +x Obsidian-1.12.7.AppImage \
 RUN npm run build && npm run build:e2e
 
 ENV DISPLAY=:99
-COPY obsidian-bug-collector/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY obsidian/obsidian-bug-collector/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

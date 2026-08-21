@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the E2E image and run it headlessly. Stages a temp build context that
-# contains the three repos as siblings (the plugin uses `file:../standard-*`
+# mirrors the monorepo layout (the plugin uses `file:../../common/standard-*`
 # deps that live outside this repo, so the context must reach them), excluding
 # heavy/generated dirs. Artifacts (dumps/, e2e-run.log, and regenerated
 # goldens) are written back to docker-artifacts/ on the host.
@@ -12,13 +12,16 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PARENT_DIR="$(dirname "$REPO_DIR")"
+# The monorepo root (contains obsidian/ and common/) — the staged build
+# context mirrors this layout so the file: deps resolve.
+MONO_DIR="$(dirname "$PARENT_DIR")"
 IMAGE="${BUG_COLLECTOR_E2E_IMAGE:-bug-collector-e2e}"
 OUT_DIR="$REPO_DIR/docker-artifacts"
 # Container-specific goldens live here (committed), separate from any host
 # goldens: a container is a FIXED render environment, so these are the
 # reproducible ones. Bind-mounted over the container's golden dir.
 GOLDEN_DIR="$REPO_DIR/docker/__golden__"
-CONTAINER_GOLDEN_DIR="/workspace/obsidian-bug-collector/tests/__goldens__"
+CONTAINER_GOLDEN_DIR="/workspace/obsidian/obsidian-bug-collector/tests/__goldens__"
 
 # The AppImage is not committed (100MB GitHub limit) — fetch it if missing so
 # the staged context contains it for the Dockerfile's extract step.
@@ -30,11 +33,14 @@ trap cleanup EXIT
 
 echo ">> Staging build context in $CTX"
 stage_pkg() {
+  # $1 is the repo path relative to the monorepo root (e.g.
+  # obsidian/obsidian-bug-collector, common/standard-ts-lib); the staged
+  # context keeps that layout so the file: deps resolve unchanged.
   local pkg="$1"
-  [ -d "$PARENT_DIR/$pkg" ] || { echo "!! missing sibling repo: $PARENT_DIR/$pkg" >&2; exit 1; }
+  [ -d "$MONO_DIR/$pkg" ] || { echo "!! missing sibling repo: $MONO_DIR/$pkg" >&2; exit 1; }
   mkdir -p "$CTX/$pkg"
   # tar-pipe with excludes: portable and doesn't copy the excluded trees.
-  tar -C "$PARENT_DIR/$pkg" \
+  tar -C "$MONO_DIR/$pkg" \
       --exclude='./node_modules' \
       --exclude='./.git' \
       --exclude='./squashfs-root' \
@@ -46,9 +52,9 @@ stage_pkg() {
       --exclude='./coverage' \
       -cf - . | tar -C "$CTX/$pkg" -xf -
 }
-stage_pkg obsidian-bug-collector
-stage_pkg standard-obsidian-lib
-stage_pkg standard-ts-lib
+stage_pkg obsidian/obsidian-bug-collector
+stage_pkg common/standard-obsidian-lib
+stage_pkg common/standard-ts-lib
 
 echo ">> Building image: $IMAGE"
 docker build -t "$IMAGE" -f "$REPO_DIR/docker/Dockerfile" "$CTX"
@@ -71,7 +77,7 @@ docker run --rm \
   -e E2E_STRICT_VISUAL="${E2E_STRICT_VISUAL:-}" \
   -v "$OUT_DIR:/out" \
   -v "$GOLDEN_DIR:$CONTAINER_GOLDEN_DIR" \
-  -v "$VAULT_DIR:/workspace/obsidian-bug-collector/test_vault" \
+  -v "$VAULT_DIR:/workspace/obsidian/obsidian-bug-collector/test_vault" \
   "$IMAGE" "$@"
 
 echo ">> Done. Artifacts in $OUT_DIR (dumps/, e2e-run.log, test_vault/); goldens in $GOLDEN_DIR"
