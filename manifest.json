@@ -1,9 +1,9 @@
 {
 	"id": "bug-collector",
 	"name": "Bug Collector",
-	"version": "1.1.0",
-	"minAppVersion": "1.4.0",
-	"description": "Collects logs, traces and debug info from other plugins and creates bug reports.",
+	"version": "1.2.0",
+	"minAppVersion": "1.11.4",
+	"description": "Collects logs, traces and metrics from other plugins, files bug reports in md-bug, and sends telemetry and session replay to OpenObserve.",
 	"author": "Justin Parra",
 	"authorUrl": "",
 	"isDesktopOnly": false
